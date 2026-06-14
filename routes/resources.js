@@ -7,8 +7,10 @@ const {
   incidents,
   generateId,
   getNow,
-  addTimelineEntry
+  addTimelineEntry,
+  saveData
 } = require('../data/store');
+const { parsePagination, paginateArray, validateLocation } = require('../utils/pagination');
 
 function findResourceById(id) {
   return resources.find(r => r.id === id);
@@ -47,6 +49,15 @@ router.post('/', (req, res) => {
     return res.status(404).json({ code: 404, message: '关联事件不存在' });
   }
 
+  let resourceLocation = incident.location;
+  if (location) {
+    const locCheck = validateLocation(location);
+    if (!locCheck.valid) {
+      return res.status(400).json({ code: 400, message: '位置信息有误', errors: locCheck.errors });
+    }
+    resourceLocation = { ...location };
+  }
+
   const resource = {
     id: generateId(),
     incidentId,
@@ -59,7 +70,7 @@ router.post('/', (req, res) => {
     requestedBy: requestedBy || operator || 'system',
     expectedArrivalTime: expectedArrivalTime || null,
     actualArrivalTime: null,
-    location: location || incident.location,
+    location: resourceLocation,
     provider: null,
     releasedAt: null,
     createdAt: getNow(),
@@ -67,6 +78,7 @@ router.post('/', (req, res) => {
   };
 
   resources.push(resource);
+  saveData();
 
   addTimelineEntry(
     incidentId,
@@ -89,11 +101,11 @@ router.get('/', (req, res) => {
     type,
     status,
     priority,
-    page = 1,
-    pageSize = 20,
     sortBy = 'createdAt',
     sortOrder = 'desc'
   } = req.query;
+
+  const { page, pageSize, errors: pageErrors } = parsePagination(req.query.page, req.query.pageSize);
 
   let filtered = [...resources];
 
@@ -119,22 +131,16 @@ router.get('/', (req, res) => {
     return new Date(bVal) - new Date(aVal);
   });
 
-  const total = filtered.length;
-  const pageNum = parseInt(page);
-  const size = parseInt(pageSize);
-  const start = (pageNum - 1) * size;
-  const paginated = filtered.slice(start, start + size);
+  const paginated = paginateArray(filtered, page, pageSize);
+  const responseData = { ...paginated };
+  if (pageErrors && pageErrors.length > 0) {
+    responseData.warnings = pageErrors;
+  }
 
   res.json({
     code: 200,
     message: '查询成功',
-    data: {
-      list: paginated,
-      total,
-      page: pageNum,
-      pageSize: size,
-      totalPages: Math.ceil(total / size)
-    }
+    data: responseData
   });
 });
 
@@ -171,6 +177,7 @@ router.put('/:id/status', (req, res) => {
   if (status === RESOURCE_STATUS.RELEASED) {
     resource.releasedAt = getNow();
   }
+  saveData();
 
   addTimelineEntry(
     resource.incidentId,
@@ -203,6 +210,15 @@ router.post('/tug', (req, res) => {
     return res.status(404).json({ code: 404, message: '关联事件不存在' });
   }
 
+  let destLocation = incident.location;
+  if (destination) {
+    const locCheck = validateLocation(destination);
+    if (!locCheck.valid) {
+      return res.status(400).json({ code: 400, message: '目的地位置有误', errors: locCheck.errors });
+    }
+    destLocation = { ...destination };
+  }
+
   const resource = {
     id: generateId(),
     incidentId,
@@ -216,7 +232,7 @@ router.post('/tug', (req, res) => {
     tugDetails: {
       tugType,
       horsepower: horsepower || null,
-      destination: destination || incident.location
+      destination: destLocation
     },
     location: incident.location,
     provider: null,
@@ -225,6 +241,7 @@ router.post('/tug', (req, res) => {
   };
 
   resources.push(resource);
+  saveData();
 
   addTimelineEntry(
     incidentId,
@@ -284,6 +301,7 @@ router.post('/medical', (req, res) => {
   };
 
   resources.push(resource);
+  saveData();
 
   addTimelineEntry(
     incidentId,

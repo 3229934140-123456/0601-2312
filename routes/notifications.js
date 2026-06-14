@@ -6,8 +6,10 @@ const {
   incidents,
   generateId,
   getNow,
-  addTimelineEntry
+  addTimelineEntry,
+  saveData
 } = require('../data/store');
+const { parsePagination, paginateArray, validateLocation } = require('../utils/pagination');
 
 function findNotificationById(id) {
   return notifications.find(n => n.id === id);
@@ -52,6 +54,7 @@ router.post('/', (req, res) => {
   };
 
   notifications.push(notification);
+  saveData();
 
   if (incidentId) {
     addTimelineEntry(
@@ -76,12 +79,11 @@ router.get('/', (req, res) => {
     type,
     status,
     priority,
-    unreadOnly,
-    page = 1,
-    pageSize = 20,
     sortBy = 'createdAt',
     sortOrder = 'desc'
   } = req.query;
+
+  const { page, pageSize, errors: pageErrors } = parsePagination(req.query.page, req.query.pageSize);
 
   let filtered = [...notifications];
 
@@ -107,22 +109,16 @@ router.get('/', (req, res) => {
     return new Date(bVal) - new Date(aVal);
   });
 
-  const total = filtered.length;
-  const pageNum = parseInt(page);
-  const size = parseInt(pageSize);
-  const start = (pageNum - 1) * size;
-  const paginated = filtered.slice(start, start + size);
+  const paginated = paginateArray(filtered, page, pageSize);
+  const responseData = { ...paginated };
+  if (pageErrors && pageErrors.length > 0) {
+    responseData.warnings = pageErrors;
+  }
 
   res.json({
     code: 200,
     message: '查询成功',
-    data: {
-      list: paginated,
-      total,
-      page: pageNum,
-      pageSize: size,
-      totalPages: Math.ceil(total / size)
-    }
+    data: responseData
   });
 });
 
@@ -159,6 +155,7 @@ router.post('/:id/receipt', (req, res) => {
 
   notification.receipts.push(receipt);
   notification.updatedAt = getNow();
+  saveData();
 
   if (notification.incidentId) {
     addTimelineEntry(
@@ -227,6 +224,7 @@ router.post('/level-upgrade', (req, res) => {
   };
 
   notifications.push(notification);
+  saveData();
 
   addTimelineEntry(
     incidentId,
@@ -268,6 +266,15 @@ router.post('/site-receipt', (req, res) => {
     return res.status(400).json({ code: 400, message: '回执内容不能为空' });
   }
 
+  let receiptLocation = incident.location;
+  if (location) {
+    const locCheck = validateLocation(location);
+    if (!locCheck.valid) {
+      return res.status(400).json({ code: 400, message: '位置信息有误', errors: locCheck.errors });
+    }
+    receiptLocation = { ...location };
+  }
+
   const receipt = {
     id: generateId(),
     incidentId,
@@ -280,7 +287,7 @@ router.post('/site-receipt', (req, res) => {
       organization: reporter.organization || ''
     },
     attachments: Array.isArray(attachments) ? attachments : [],
-    location: location || incident.location,
+    location: receiptLocation,
     reportTime: getNow()
   };
 
@@ -289,6 +296,7 @@ router.post('/site-receipt', (req, res) => {
   }
   incident.siteReceipts.push(receipt);
   incident.updatedAt = getNow();
+  saveData();
 
   addTimelineEntry(
     incidentId,

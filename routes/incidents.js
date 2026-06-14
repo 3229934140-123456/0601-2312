@@ -8,8 +8,10 @@ const {
   generateId,
   getNow,
   addTimelineEntry,
-  getTimelineByIncidentId
+  getTimelineByIncidentId,
+  saveData
 } = require('../data/store');
+const { parsePagination, paginateArray, validateLocation } = require('../utils/pagination');
 
 function findIncidentById(id) {
   return incidents.find(i => i.id === id);
@@ -23,8 +25,9 @@ function validateIncidentData(data) {
   if (!data.title || data.title.trim().length === 0) {
     errors.push('事件标题不能为空');
   }
-  if (!data.location || !data.location.lat || !data.location.lng) {
-    errors.push('位置信息不完整');
+  const locCheck = validateLocation(data.location);
+  if (!locCheck.valid) {
+    errors.push(...locCheck.errors);
   }
   if (data.level && !Object.values(INCIDENT_LEVELS).includes(data.level)) {
     errors.push('事件等级无效');
@@ -84,6 +87,7 @@ router.post('/', (req, res) => {
   };
 
   incidents.push(incident);
+  saveData();
 
   addTimelineEntry(
     incident.id,
@@ -109,11 +113,11 @@ router.get('/', (req, res) => {
     keyword,
     startDate,
     endDate,
-    page = 1,
-    pageSize = 20,
     sortBy = 'createdAt',
     sortOrder = 'desc'
   } = req.query;
+
+  const { page, pageSize, errors: pageErrors } = parsePagination(req.query.page, req.query.pageSize);
 
   let filtered = [...incidents];
 
@@ -155,22 +159,17 @@ router.get('/', (req, res) => {
     return new Date(bVal) - new Date(aVal);
   });
 
-  const total = filtered.length;
-  const pageNum = parseInt(page);
-  const size = parseInt(pageSize);
-  const start = (pageNum - 1) * size;
-  const paginated = filtered.slice(start, start + size);
+  const paginated = paginateArray(filtered, page, pageSize);
+
+  const responseData = { ...paginated };
+  if (pageErrors && pageErrors.length > 0) {
+    responseData.warnings = pageErrors;
+  }
 
   res.json({
     code: 200,
     message: '查询成功',
-    data: {
-      list: paginated,
-      total,
-      page: pageNum,
-      pageSize: size,
-      totalPages: Math.ceil(total / size)
-    }
+    data: responseData
   });
 });
 
@@ -189,19 +188,23 @@ router.put('/:id/location', (req, res) => {
   }
 
   const { location, operator } = req.body;
-  if (!location || !location.lat || !location.lng) {
-    return res.status(400).json({ code: 400, message: '位置信息不完整' });
+  const locCheck = validateLocation(location);
+  if (!locCheck.valid) {
+    return res.status(400).json({ code: 400, message: '位置信息有误', errors: locCheck.errors });
   }
 
   const oldLocation = { ...incident.location };
   incident.location = {
     lat: location.lat,
     lng: location.lng,
-    address: location.address || incident.location.address,
-    waterArea: location.waterArea || incident.location.waterArea
+    address: location.address !== undefined ? location.address : incident.location.address,
+    waterArea: location.waterArea !== undefined ? location.waterArea : incident.location.waterArea
   };
-  incident.waterArea = location.waterArea || incident.waterArea;
+  if (location.waterArea !== undefined) {
+    incident.waterArea = location.waterArea;
+  }
   incident.updatedAt = getNow();
+  saveData();
 
   addTimelineEntry(
     incident.id,
@@ -231,6 +234,7 @@ router.put('/:id/level', (req, res) => {
 
   incident.level = level;
   incident.updatedAt = getNow();
+  saveData();
 
   addTimelineEntry(
     incident.id,
@@ -271,6 +275,7 @@ router.put('/:id/status', (req, res) => {
   if (status === INCIDENT_STATUS.CLOSED) {
     incident.closedTime = getNow();
   }
+  saveData();
 
   addTimelineEntry(
     incident.id,
@@ -298,6 +303,7 @@ router.put('/:id/ship-voyage', (req, res) => {
     incident.voyageInfo = { ...incident.voyageInfo, ...voyageInfo };
   }
   incident.updatedAt = getNow();
+  saveData();
 
   addTimelineEntry(
     incident.id,
@@ -336,6 +342,7 @@ router.post('/:id/injuries', (req, res) => {
 
   incident.injuries = [...incident.injuries, ...newInjuries];
   incident.updatedAt = getNow();
+  saveData();
 
   addTimelineEntry(
     incident.id,
@@ -382,6 +389,7 @@ router.put('/:id/port-restriction', (req, res) => {
     updatedBy: operator || 'system'
   };
   incident.updatedAt = getNow();
+  saveData();
 
   addTimelineEntry(
     incident.id,
@@ -421,6 +429,7 @@ router.post('/:id/photos', (req, res) => {
 
   incident.photos = [...incident.photos, ...newPhotos];
   incident.updatedAt = getNow();
+  saveData();
 
   addTimelineEntry(
     incident.id,
@@ -457,6 +466,7 @@ router.put('/:id/responsible-person', (req, res) => {
     assignedBy: operator || 'system'
   };
   incident.updatedAt = getNow();
+  saveData();
 
   addTimelineEntry(
     incident.id,
@@ -499,6 +509,7 @@ router.post('/:id/close', (req, res) => {
   incident.status = INCIDENT_STATUS.CLOSED;
   incident.closedTime = getNow();
   incident.updatedAt = getNow();
+  saveData();
 
   addTimelineEntry(
     incident.id,
@@ -531,6 +542,7 @@ router.post('/:id/review', (req, res) => {
   incident.review = review;
   incident.status = INCIDENT_STATUS.ARCHIVED;
   incident.updatedAt = getNow();
+  saveData();
 
   addTimelineEntry(
     incident.id,

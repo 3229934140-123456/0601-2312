@@ -6,8 +6,10 @@ const {
   incidents,
   generateId,
   getNow,
-  addTimelineEntry
+  addTimelineEntry,
+  saveData
 } = require('../data/store');
+const { parsePagination, paginateArray } = require('../utils/pagination');
 
 function findTaskById(id) {
   return tasks.find(t => t.id === id);
@@ -59,6 +61,7 @@ router.post('/', (req, res) => {
   };
 
   tasks.push(task);
+  saveData();
 
   addTimelineEntry(
     incidentId,
@@ -82,11 +85,11 @@ router.get('/', (req, res) => {
     priority,
     type,
     assignee,
-    page = 1,
-    pageSize = 20,
     sortBy = 'createdAt',
     sortOrder = 'desc'
   } = req.query;
+
+  const { page, pageSize, errors: pageErrors } = parsePagination(req.query.page, req.query.pageSize);
 
   let filtered = [...tasks];
 
@@ -117,22 +120,16 @@ router.get('/', (req, res) => {
     return new Date(bVal) - new Date(aVal);
   });
 
-  const total = filtered.length;
-  const pageNum = parseInt(page);
-  const size = parseInt(pageSize);
-  const start = (pageNum - 1) * size;
-  const paginated = filtered.slice(start, start + size);
+  const paginated = paginateArray(filtered, page, pageSize);
+  const responseData = { ...paginated };
+  if (pageErrors && pageErrors.length > 0) {
+    responseData.warnings = pageErrors;
+  }
 
   res.json({
     code: 200,
     message: '查询成功',
-    data: {
-      list: paginated,
-      total,
-      page: pageNum,
-      pageSize: size,
-      totalPages: Math.ceil(total / size)
-    }
+    data: responseData
   });
 });
 
@@ -163,6 +160,7 @@ router.put('/:id/assign', (req, res) => {
   };
   task.status = TASK_STATUS.ASSIGNED;
   task.updatedAt = getNow();
+  saveData();
 
   addTimelineEntry(
     task.incidentId,
@@ -196,6 +194,7 @@ router.put('/:id/status', (req, res) => {
   if (status === TASK_STATUS.COMPLETED) {
     task.completedAt = getNow();
   }
+  saveData();
 
   addTimelineEntry(
     task.incidentId,
@@ -221,6 +220,7 @@ router.put('/:id', (req, res) => {
   if (priority !== undefined) task.priority = priority;
   if (deadline !== undefined) task.deadline = deadline;
   task.updatedAt = getNow();
+  saveData();
 
   addTimelineEntry(
     task.incidentId,
@@ -241,6 +241,7 @@ router.delete('/:id', (req, res) => {
 
   const task = tasks[taskIndex];
   tasks.splice(taskIndex, 1);
+  saveData();
 
   addTimelineEntry(
     task.incidentId,

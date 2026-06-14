@@ -8,6 +8,7 @@ const {
   tasks,
   resources
 } = require('../data/store');
+const { parsePagination, paginateArray } = require('../utils/pagination');
 
 router.get('/overview', (req, res) => {
   const total = incidents.length;
@@ -363,11 +364,11 @@ router.get('/history', (req, res) => {
     waterArea,
     startDate,
     endDate,
-    page = 1,
-    pageSize = 20,
     sortBy = 'createdAt',
     sortOrder = 'desc'
   } = req.query;
+
+  const { page, pageSize, errors: pageErrors } = parsePagination(req.query.page, req.query.pageSize);
 
   let filtered = incidents.filter(i =>
     i.status === INCIDENT_STATUS.CLOSED || i.status === INCIDENT_STATUS.ARCHIVED
@@ -407,22 +408,16 @@ router.get('/history', (req, res) => {
     return new Date(bVal) - new Date(aVal);
   });
 
-  const total = filtered.length;
-  const pageNum = parseInt(page);
-  const size = parseInt(pageSize);
-  const start = (pageNum - 1) * size;
-  const paginated = filtered.slice(start, start + size);
+  const paginated = paginateArray(filtered, page, pageSize);
+  const responseData = { ...paginated };
+  if (pageErrors && pageErrors.length > 0) {
+    responseData.warnings = pageErrors;
+  }
 
   res.json({
     code: 200,
     message: '查询成功',
-    data: {
-      list: paginated,
-      total,
-      page: pageNum,
-      pageSize: size,
-      totalPages: Math.ceil(total / size)
-    }
+    data: responseData
   });
 });
 
